@@ -96,10 +96,10 @@ export function WobbleBubble({
         float falloff = smoothstep(uRadius, 0.0, d);
 
         // Wobble: a traveling wave that decays with distance
-        float wave = sin((d * 2.5) - (uTime * uFreq)) * exp(-d * 0.35);
+        float wave = sin((d * 0.4) - (uTime * (uFreq * 0.3))) * exp(-d * 0.20);
 
         // Push inward/outward along normal
-        transformed += normal * (falloff * wave * uAmp * uStrength);
+        transformed += normal * (falloff * (wave * 1.0) * (uAmp * 3.0) * uStrength);
         `
       )
 
@@ -123,12 +123,18 @@ export function WobbleBubble({
         ior={1.25}
         roughness={0.05}
         metalness={0.0}
-        clearcoat={0}
+        clearcoat={1}
         clearcoatRoughness={0.6}
         transparent
         opacity={1}
         envMapIntensity={1.2}
         onBeforeCompile={onBeforeCompile}
+        iridescence={1}
+        iridescenceIOR={1}
+        sheen={1}
+        sheenRoughness={1}
+        // sheenColor={new THREE.Color(0xff00ff)}
+
         // attenuationColor={new THREE.Color(0xf4f5e4)}
         // attenuationDistance={100}
       />

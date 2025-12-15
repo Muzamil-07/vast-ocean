@@ -2,7 +2,6 @@ import * as THREE from 'three'
 import React, { Suspense, useRef, useMemo, useState, useCallback, useEffect } from 'react'
 import { Canvas, extend, useThree, useLoader, useFrame } from '@react-three/fiber'
 import { Effects, Environment, OrbitControls, Sky, useHelper } from '@react-three/drei'
-import { Water } from 'three-stdlib'
 import { WobbleBubble } from './WobbleBubble'
 import { Rock } from './Rock'
 // import { BubbleEmitter } from './BubbleEmitter'
@@ -10,239 +9,10 @@ import { OneShotBubbles } from './OneShotBubble'
 import { DevfumLogo } from './DevfumLogo'
 import { Bloom, ToneMapping, EffectComposer } from '@react-three/postprocessing'
 import { useControls } from 'leva'
+import Ocean from './Ocean'
+import { degToRad } from 'three/src/math/MathUtils.js'
+import { MouseFollowCamera } from './utils'
 
-extend({ Water })
-
-
-function Ocean() {
-  const ref = useRef()
-  const effectsRef = useRef()
-  const [ripples, setRipples] = useState([])
-  const [mousePos, setMousePos] = useState(new THREE.Vector2(-1000, -1000))
-  const [glitterIntensity, setGlitterIntensity] = useState(0)
-
-  const { gl, camera, raycaster, pointer } = useThree()
-  // const waterNormals = useLoader(THREE.TextureLoader, '/waternormals.jpeg')
-  const waterNormals = useLoader(THREE.TextureLoader, '/Water 0341normal.jpg')
-  waterNormals.wrapS = waterNormals.wrapT = THREE.RepeatWrapping
-
-  const geom = useMemo(() => new THREE.PlaneGeometry(10000, 10000), [])
-  const config = useMemo(
-    () => ({
-      textureWidth: 512 * 2,
-      textureHeight: 512 * 2,
-      waterNormals,
-      sunDirection: new THREE.Vector3(),
-      sunColor: 0xffffff,
-      waterColor: 0x001e0f,
-      distortionScale: 3.7,
-      fog: false,
-      format: gl.encoding
-    }),
-    [waterNormals, gl.encoding]
-  )
-
-  // Interactive effects material (overlay)
-  const effectsMaterial = useMemo(() => {
-    return new THREE.ShaderMaterial({
-      uniforms: {
-        time: { value: 0 },
-        ripples: { value: [] },
-        mousePos: { value: new THREE.Vector2(-1000, -1000) },
-        glitterIntensity: { value: 0.0 },
-        glitterSize: { value: 50.0 },
-      },
-      vertexShader: `
-        uniform vec4 ripples[10];
-        varying vec2 vUv;
-        varying vec3 vWorldPosition;
-        
-        void main() {
-          vUv = uv;
-          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-          
-          // Add subtle ripple displacement
-          float totalDisplacement = 0.0;
-          for(int i = 0; i < 10; i++) {
-            if(ripples[i].w > 0.0) {
-              vec2 rippleCenter = ripples[i].xy;
-              float rippleTime = ripples[i].z;
-              float rippleIntensity = ripples[i].w;
-              
-              float dist = distance(worldPosition.xz, rippleCenter);
-              float wave = sin(dist * 0.1 - rippleTime * 8.0) * exp(-dist * 0.01) * exp(-rippleTime * 2.0);
-              totalDisplacement += wave * rippleIntensity * 2.0; // Reduced intensity
-            }
-          }
-          
-          worldPosition.y += totalDisplacement;
-          vWorldPosition = worldPosition.xyz;
-          
-          gl_Position = projectionMatrix * viewMatrix * worldPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform float time;
-        uniform vec2 mousePos;
-        uniform float glitterIntensity;
-        uniform float glitterSize;
-        uniform vec4 ripples[10];
-        
-        varying vec2 vUv;
-        varying vec3 vWorldPosition;
-        
-        float noise(vec2 st) {
-          return fract(sin(dot(st.xy, vec2(12.9898,78.233))) * 43758.5453123);
-        }
-        
-        float smoothNoise(vec2 st) {
-          vec2 i = floor(st);
-          vec2 f = fract(st);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(noise(i + vec2(0.0,0.0)), noise(i + vec2(1.0,0.0)), u.x),
-                     mix(noise(i + vec2(0.0,1.0)), noise(i + vec2(1.0,1.0)), u.x), u.y);
-        }
-        
-        void main() {
-          vec4 color = vec4(0.0, 0.0, 0.0, 0.0);
-          
-          // Subtle glitter effect
-          float distToMouse = distance(vWorldPosition.xz, mousePos);
-          if(distToMouse < glitterSize && glitterIntensity > 0.0) {
-            vec2 sparkleUv = vWorldPosition.xz * 0.08 + time * 0.3;
-            float sparkle = smoothNoise(sparkleUv * 20.0);
-            sparkle = smoothstep(0.8, 1.0, sparkle);
-            
-            float glitterFade = 1.0 - smoothstep(0.0, glitterSize, distToMouse);
-            sparkle *= glitterFade * glitterIntensity * 0.3; // Reduced intensity
-            
-            color.rgb += vec3(0.8, 0.9, 1.0) * sparkle;
-            color.a = sparkle * 0.5;
-          }
-          
-          // Subtle ripple highlights
-          for(int i = 0; i < 10; i++) {
-            if(ripples[i].w > 0.0) {
-              vec2 rippleCenter = ripples[i].xy;
-              float rippleTime = ripples[i].z;
-              float rippleIntensity = ripples[i].w;
-              
-              float dist = distance(vWorldPosition.xz, rippleCenter);
-              float rippleRing = abs(sin(dist * 0.1 - rippleTime * 8.0)) * exp(-dist * 0.01) * exp(-rippleTime * 2.0);
-              
-              color.rgb += vec3(0.6, 0.8, 1.0) * rippleRing * rippleIntensity * 0.2;
-              color.a = max(color.a, rippleRing * rippleIntensity * 0.3);
-            }
-          }
-          
-          gl_FragColor = color;
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  }, [])
-
-  // Add ripple on click
-  const addRipple = useCallback((x, z) => {
-    const newRipple = { x, z, time: 0, intensity: 1.0, id: Date.now() }
-    setRipples(prev => [...prev.slice(-9), newRipple])
-  }, [])
-
-  // Handle mouse events
-  const handlePointerMove = useCallback((event) => {
-    if (!ref.current) return
-
-    raycaster.setFromCamera(pointer, camera)
-    const intersects = raycaster.intersectObject(ref.current)
-
-    if (intersects.length > 0) {
-      const point = intersects[0].point
-      setMousePos(new THREE.Vector2(point.x, point.z))
-      setGlitterIntensity(1.0)
-    } else {
-      setGlitterIntensity(0.0)
-    }
-  }, [camera, raycaster, pointer])
-
-  const handleClick = useCallback((event) => {
-    if (!ref.current) return
-
-    raycaster.setFromCamera(pointer, camera)
-    const intersects = raycaster.intersectObject(ref.current)
-
-    if (intersects.length > 0) {
-      const point = intersects[0].point
-      addRipple(point.x, point.z)
-    }
-  }, [camera, raycaster, pointer, addRipple])
-
-  useFrame((state, delta) => {
-    // Update original water
-    if (ref.current) {
-      ref.current.material.uniforms.time.value += delta * 0.5
-    }
-
-    // Update effects
-    if (effectsRef.current && effectsMaterial) {
-      effectsMaterial.uniforms.time.value += delta * 0.5
-
-      // Update ripples
-      setRipples(prev => prev.map(ripple => ({
-        ...ripple,
-        time: ripple.time + delta,
-        intensity: Math.max(0, ripple.intensity - delta * 0.5)
-      })).filter(ripple => ripple.intensity > 0.01))
-
-      // Update uniforms
-      const rippleArray = new Array(10).fill(new THREE.Vector4(0, 0, 0, 0))
-      ripples.forEach((ripple, i) => {
-        if (i < 10) {
-          rippleArray[i] = new THREE.Vector4(ripple.x, ripple.z, ripple.time, ripple.intensity)
-        }
-      })
-      effectsMaterial.uniforms.ripples.value = rippleArray
-      effectsMaterial.uniforms.mousePos.value = mousePos
-      effectsMaterial.uniforms.glitterIntensity.value = glitterIntensity
-    }
-  })
-
-  return (
-    <group>
-      {/* Original beautiful water */}
-      <water
-        ref={ref}
-        args={[geom, config]}
-        rotation-x={-Math.PI / 2}
-        onPointerMove={handlePointerMove}
-        onClick={handleClick}
-      />
-      {/* Interactive effects overlay */}
-      <mesh
-        ref={effectsRef}
-        geometry={geom}
-        material={effectsMaterial}
-        rotation-x={-Math.PI / 2}
-        position-y={0.1}
-      />
-    </group>
-  )
-}
-
-function Box() {
-  const ref = useRef()
-  // useFrame((state, delta) => {
-  //   ref.current.position.y = 10 + Math.sin(state.clock.elapsedTime) * 20
-  //   ref.current.rotation.x = ref.current.rotation.y = ref.current.rotation.z += delta
-  // })
-  return (
-    <mesh ref={ref} scale={20}>
-      <boxGeometry />
-      <meshStandardMaterial />
-    </mesh>
-  )
-}
 
 
 // Component for the PointLight with its helper
@@ -259,43 +29,91 @@ const PointLightWithHelper = () => {
     // 3. Attach the ref to the pointLight component
     <pointLight
       ref={pointLightRef}
-      position={[0, 25, 0]}
-      intensity={35.5}
+      position={[0, 20, 55]}
+      intensity={55.5}
       castShadow
-      color={0xf4f5e4}
+      color={0x0000ff}
       // color={0x0000ff}
-      decay={0.5}
+      decay={0.9}
     />
   );
 };
 
+// Component for the PointLight with its helper
+const DirectionalLightWithHelper = () => {
+  // 1. Create a ref for the light
+  const pointLightRef = useRef(null);
+
+  // 2. Use the useHelper hook
+  // Arguments are: ref, HelperConstructor, sphereSize, color (optional)
+  // The helper will take the light's color if the color argument is not set.
+  useHelper(pointLightRef, THREE.DirectionalLightHelper, 4, 'red');
+
+  return (
+    // 3. Attach the ref to the pointLight component
+    <directionalLight
+      ref={pointLightRef}
+      position={[0, 16, 95]}
+      intensity={65.5}
+      castShadow
+      color={0xff0000}
+      // color={0x0000ff}
+      decay={4}
+    />
+  );
+};
+
+
 export default function App() {
-  const { levels, intensity } = useControls({
-    intensity: { value: 0.4, min: 0, max: 1.5, step: 0.01 },
-    levels: { value: 8, min: 1, max: 9, step: 1 }
+  const { levels, intensity, middleGrey, maxLuminance } = useControls({
+    intensity: { value: 0.07, min: 0, max: 1.5, step: 0.01 },
+    levels: { value: 9, min: 1, max: 9, step: 1 },
+    middleGrey: {
+      min: 0,
+      max: 1,
+      value: 0.6,
+      step: 0.1
+    },
+    maxLuminance: {
+      min: 0,
+      max: 64,
+      value: 16,
+      step: 1
+    }
   })
   return (
-    <Canvas camera={{ position: [0, 5, 100], fov: 55, near: 1, far: 20000 }}>
+    <Canvas camera={{ position: [0, 5, 150], fov: 55, near: 1, far: 20000 }}
+    >
+      {/* Mouse-following camera effect */}
+      <MouseFollowCamera intensity={0.02} smoothness={0.1} />
+      
       {/* <pointLight decay={0} position={[100, 100, 100]} />
       <pointLight decay={0.5} position={[-100, -100, -100]} /> */}
       {/* Add the light component with helper */}
       {/* <PointLightWithHelper /> */}
+      {/* <DirectionalLightWithHelper/> */}
       <EffectComposer disableNormalPass>
-        <Bloom  luminanceThreshold={1} levels={levels} intensity={intensity * 4} />
-        <ToneMapping />
+        <Bloom luminanceThreshold={10.0} levels={levels} intensity={intensity * 4} />
+        <ToneMapping middleGrey={middleGrey} maxLuminance={maxLuminance} />
       </EffectComposer>
       <Suspense fallback={null}>
-        <Environment background path='/' files={"rock color.hdr"} backgroundRotation={[0, Math.PI / 1.6, 0]} />
+        <Environment background path='/' files={"rock color.hdr"} backgroundRotation={[0, degToRad(112), 0]} environmentIntensity={1} />
           <Ocean />
           {/* <Box /> */}
-          <WobbleBubble position={[0, 28, 0]} radius={12} />
-          <Rock position={[0, 20, 0]} />
-          <Rock position={[-5, -2, 99]} rotation={[Math.PI / 2, 0, 0]} scale={0.2} />
+
+          <group position={[-1.3, -11, 55]} scale={0.9}>
+          <WobbleBubble position={[0, 28, 0]} radius={11.5} />
+          <DevfumLogo position={[0, 28, 0]} scale={0.23} />
+          </group>
+          {/* Center Rock */}
+          <Rock position={[0, 15, 40]} scale={0.7} />
+          {/* LEft close rock */}
+          <Rock position={[-5.5, -1.3, 150]} rotation={[degToRad(90), 0, 0]} scale={0.2} />
           {/* <BubbleEmitter waterY={0} topY={80} area={[160, 160]} maxBubbles={3} /> */}
           <OneShotBubbles
-            waterY={0}
+            waterY={-2}
             topY={80}
-            spawnCenter={[2, 65]}
+            spawnCenter={[1, 85]}
             spacing={20}     // distance between bubbles
             direction="x"    // spread along X (use "z" to spread along Z)
             jitter={0.1}
@@ -303,11 +121,11 @@ export default function App() {
           />
           {/* <Effects>
       </Effects> */}
-          <DevfumLogo position={[0, 28, 0]} scale={0.3} />
 
       </Suspense>
       {/* <Sky scale={1000} sunPosition={[500, 150, -1000]} turbidity={0.1} /> */}
-      <OrbitControls />
+      <OrbitControls enableZoom={false} minPolarAngle={degToRad(88)} maxPolarAngle={degToRad(10)} minAzimuthAngle={degToRad(0)} maxAzimuthAngle={degToRad(360)} />
+      {/* <OrbitControls  /> */}
     </Canvas>
   )
 }
